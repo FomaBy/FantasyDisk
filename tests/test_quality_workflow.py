@@ -504,6 +504,28 @@ class QualityWorkflowContractTests(unittest.TestCase):
         # required gate without any visible failure.
         self.assertIn("\n  static-quality:\n", self.source)
 
+    def test_full_profile_shards_hydrate_manifest_evidence_before_import(self) -> None:
+        start = self.source.index("\n  dev-runtime-health-godot:\n")
+        end = self.source.index("\n  dev-runtime-health:\n", start)
+        shards = self.source[start:end]
+        materialize = shards.index("- name: Materialize manifest-declared LFS evidence")
+        next_step = shards.index("- name:", materialize + 1)
+        step = shards[materialize:next_step]
+
+        # Share the already-validated candidate script without its event guard.
+        # Both schedule and workflow_dispatch must hydrate every shard.
+        self.assertIn("run: &materialize-manifest-lfs-evidence |", self.candidate_job)
+        self.assertIn("run: *materialize-manifest-lfs-evidence", step)
+        self.assertNotIn("if:", step)
+        self.assertNotIn("continue-on-error:", step)
+        self.assertLess(shards.index("actions/setup-python@v6"), materialize)
+        self.assertLess(shards.index("pip install --requirement requirements-ci.txt"), materialize)
+        self.assertLess(materialize, shards.index("Restore Godot import cache"))
+        self.assertLess(materialize, shards.index("Repository, Python and Godot gates (full profile shard)"))
+        self.assertNotIn("lfs: true", shards)
+        self.assertNotIn("git lfs pull", shards)
+        self.assertNotIn("git lfs fetch", shards)
+
     def test_visual_negative_probe_captures_its_expected_failure(self) -> None:
         start = self.source.index("  visual-regression:\n")
         end = self.source.index("\n  dev-runtime-health-static:\n", start)
