@@ -13,6 +13,35 @@ const EXPECTED_CLASS_COUNT := 17
 const EXPECTED_WEAPON_COUNT := 51
 const SOURCE_FIXTURE_ROOT := "user://fan3820_victim_impact_fixtures"
 
+## FAN-4036 only changes how CI obtains evidence and verifies history. Limit
+## that exception to the exact before/after Git blobs from the capture trees
+## and this repair. A later workflow, engine or test change needs fresh proof.
+const CAPTURE_INERT_CI_BLOBS := {
+	".github/workflows/quality.yml": [
+		"6a6595840c0b90d454b1ee80c91c1a38f5344044",
+		"4d7c59b1b1b3309f94901cd64b1e4f32c97f3c1f",
+	],
+	"tests/test_quality_workflow.py": [
+		"669ba79823608d04de1af509d179982ca6a4e2eb",
+		"18ae5d6e3cb9fa30e9d77dbc99b2367f750d9459",
+	],
+}
+
+
+static func is_capture_inert_ci_change(path: String, source_sha: String) -> bool:
+	if not CAPTURE_INERT_CI_BLOBS.has(path):
+		return false
+	var output := []
+	var args := ["diff", "--raw", "--no-abbrev", "--no-renames", source_sha, "HEAD", "--", path]
+	if OS.execute("git", args, output, false) != 0:
+		return false
+	return _matches_ci_change(path, "".join(output).strip_edges())
+
+
+static func _matches_ci_change(path: String, change: String) -> bool:
+	var blobs: Array = CAPTURE_INERT_CI_BLOBS[path]
+	return change == ":100644 100644 %s %s M\t%s" % [blobs[0], blobs[1], path]
+
 
 func _initialize() -> void:
 	var errors: Array[String] = []
@@ -87,6 +116,15 @@ func _check_roster(errors: Array[String]) -> void:
 
 ## Every gate must be able to reject. A gate that cannot go red certifies nothing.
 func _check_gates_go_red(errors: Array[String]) -> void:
+	for path: String in CAPTURE_INERT_CI_BLOBS:
+		var blobs: Array = CAPTURE_INERT_CI_BLOBS[path]
+		var change := ":100644 100644 %s %s M\t%s" % [blobs[0], blobs[1], path]
+		for field in [blobs[0], blobs[1], path, "100644"]:
+			if _matches_ci_change(path, change.replace(field, "0".repeat(field.length()))):
+				errors.append("an altered CI change must stale the capture for %s" % path)
+	if is_capture_inert_ci_change("tools/quality_gate.py", "HEAD"):
+		errors.append("the CI exception must exclude quality gate implementation changes")
+
 	var baseline := Contract.load_manifest(REFERENCE_CLASS)
 	if baseline.is_empty():
 		return
