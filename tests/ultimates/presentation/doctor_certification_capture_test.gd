@@ -14,6 +14,7 @@ extends SceneTree
 ##     python3 tools/godot_gate.py --headless --path . \
 ##       --script res://tests/ultimates/presentation/doctor_certification_capture_test.gd
 
+const VisualContract := preload("res://tests/ultimates/presentation/visual_direction_contract_test.gd")
 const Capture := preload("res://tests/ultimates/presentation/doctor_certification_live_capture.gd")
 const Beats := preload("res://scripts/ultimates/presentation/contact_sheet_beats_contract.gd")
 const Accessibility := preload("res://scripts/settings/ultimate_accessibility_settings.gd")
@@ -165,6 +166,8 @@ func _source_violations(manifest: Dictionary) -> Array[String]:
 
 
 func _is_evidence_only_path(path: String, source_sha: String) -> bool:
+	if VisualContract.is_capture_inert_ci_change(path, source_sha):
+		return true
 	if path in [
 		"scripts/ultimates/presentation/ultimate_visual_direction_contract.gd",
 		"tests/ultimates/presentation/assassin_certification_capture_test.gd",
