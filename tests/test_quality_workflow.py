@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import os
+import subprocess
+import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -100,18 +104,14 @@ class QualityWorkflowContractTests(unittest.TestCase):
         self.assertIn('lfs_prefix = "docs/design/reference-assets-lfs/"', materialization)
         self.assertIn("path.startswith(lfs_prefix)", materialization)
         self.assertIn("git lfs install --local --skip-smudge", materialization)
-        self.assertIn(
-            'for path in "${evidence_paths[@]}"; do',
-            materialization,
-        )
-        self.assertIn(
-            'git show "HEAD:$path"',
-            materialization,
-        )
-        self.assertIn(
-            'GIT_LFS_SKIP_SMUDGE=0 git lfs smudge -- "$path" > "$path"',
-            materialization,
-        )
+        self.assertIn('[[ "$path" == docs/design/reference-assets-lfs/* && -f "$path" && ! -L "$path" ]]', materialization)
+        self.assertIn('evidence_paths+=("$path")', materialization)
+        self.assertIn('export GIT_INDEX_FILE="$RUNNER_TEMP/manifest-lfs-index"', materialization)
+        self.assertIn("git read-tree HEAD", materialization)
+        self.assertIn(r"""printf '%s\0' "${evidence_paths[@]}" |""", materialization)
+        self.assertIn("GIT_LFS_SKIP_SMUDGE=0 git -c filter.lfs.process='git-lfs filter-process'", materialization)
+        self.assertIn("--literal-pathspecs restore --source=HEAD --worktree --pathspec-from-file=- --pathspec-file-nul", materialization)
+        self.assertIn('git --literal-pathspecs diff --exit-code --quiet HEAD -- "${evidence_paths[@]}"', materialization)
         self.assertIn("with Image.open(path) as image:", materialization)
         self.assertIn("image.verify()", materialization)
         self.assertNotIn("git lfs fetch", materialization)
@@ -159,8 +159,9 @@ class QualityWorkflowContractTests(unittest.TestCase):
             "python3 tools/quality_gate.py --list-manifest-capture-sources", history_step
         )
         self.assertIn('test -s "$sources_file"', history_step)
-        self.assertIn('git rev-parse --verify --quiet "${commit}^{commit}"', history_step)
-        self.assertIn('until git merge-base --is-ancestor "$commit" "$head_sha"; do', history_step)
+        self.assertIn('test "$head_sha" = "$GITHUB_SHA"', history_step)
+        self.assertIn('git cat-file -t "$commit"', history_step)
+        self.assertIn('git merge-base --is-ancestor "$commit" "$head_sha"', history_step)
         self.assertIn('if [ "$depth" -ge 512 ]; then', history_step)
         self.assertIn("exit 1", history_step)
         self.assertIn(
@@ -173,6 +174,73 @@ class QualityWorkflowContractTests(unittest.TestCase):
             "- name: Fetch pinned legacy commits for shallow candidates"
         )
         self.assertLess(pinned, start)
+
+    def test_full_profile_shares_candidate_history_after_fetching_a5_lineage(self) -> None:
+        shards = self.source.split("  dev-runtime-health-godot:\n")[1].split("  dev-runtime-health:\n")[0]
+        self.assertIn("run: &verify-candidate-history |", self.candidate_job)
+        check = shards.index("run: *verify-candidate-history")
+        self.assertLess(shards.index("--depth=300 origin"), check)
+        self.assertLess(shards.index("be90b38df38788fc53190c862a873f4aab80ea28"), check)
+        self.assertLess(shards.index("dev:refs/remotes/origin/dev"), check)
+        self.assertLess(check, shards.index("run: *materialize-manifest-lfs-evidence"))
+        self.assertNotIn("if:", shards[shards.rindex("- name:", 0, check):check])
+        self.assertIn("timeout-minutes: 40", shards)
+        self.assertIn("shard: [0, 1, 2, 3, 4, 5]", shards)
+        self.assertIn("--expected-shard-count 6", self.source)
+
+    def test_history_script_deepens_from_candidate_and_rejects_bad_a5_sources(self) -> None:
+        # Exercise the actual shell block in a tiny, offline shallow clone.
+        block = self.candidate_job.split("run: &verify-candidate-history |\n")[1]
+        script = textwrap.dedent(block.split("      - name:", 1)[0])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            origin = root / "origin"
+            checkout = root / "checkout"
+            env = dict(
+                os.environ, RUNNER_TEMP=tmp,
+                GIT_AUTHOR_NAME="Fixture", GIT_COMMITTER_NAME="Fixture",
+                GIT_AUTHOR_EMAIL="test@example.org", GIT_COMMITTER_EMAIL="test@example.org",
+            )
+
+            def git(*args: str, cwd: Path = root) -> str:
+                return subprocess.check_output(
+                    ["git", *args], cwd=cwd, env=env, input="", text=True
+                ).strip()
+
+            git("init", "-q", "--bare", str(origin))
+            git("config", "uploadpack.allowFilter", "true", cwd=origin)
+            tree = git("mktree", cwd=origin)
+            raw = git("commit-tree", tree, "-m", "raw", cwd=origin)
+            extra = git("commit-tree", tree, "-p", raw, "-m", "extra", cwd=origin)
+            capture = git("commit-tree", tree, "-p", extra, "-m", "capture", cwd=origin)
+            parent = git("commit-tree", tree, "-p", capture, "-m", "parent", cwd=origin)
+            tip = git("commit-tree", tree, "-p", parent, "-m", "candidate", cwd=origin)
+            git("update-ref", "HEAD", tip, cwd=origin)
+            git("clone", "-q", "--depth=2", origin.as_uri(), str(checkout))
+            (checkout / "tools").mkdir()
+            (checkout / "tools/quality_gate.py").write_text(f"print('{capture}')\n", encoding="utf-8")
+            self.assertEqual(git("rev-list", "--count", "HEAD", cwd=checkout), "2")
+            outsider = git("commit-tree", tree, "-m", "unrelated", cwd=checkout)
+
+            def verify(raw_pin: str, extra_pin: str, head: str = tip) -> subprocess.CompletedProcess:
+                run = script.replace("be90b38df38788fc53190c862a873f4aab80ea28", raw_pin)
+                run = run.replace("055aad7cc6fce8dfc1210ae3ea63b91de1401142", extra_pin)
+                return subprocess.run(
+                    ["/bin/bash" if os.name == "posix" else "bash", "-c", run],
+                    cwd=checkout, env=dict(env, GITHUB_SHA=head),
+                    capture_output=True, text=True, timeout=30,
+                )
+
+            result = verify(raw, extra)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for commit in (capture, raw, extra):
+                self.assertIn(f"{commit} is an ancestor of {tip}", result.stdout)
+            self.assertNotEqual(verify(raw, extra, parent).returncode, 0)
+            for raw_pin, extra_pin in ((outsider, extra), (raw, "0" * 40), (raw, tree)):
+                with self.subTest(raw=raw_pin, extra=extra_pin):
+                    result = verify(raw_pin, extra_pin)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("within history depth 512", result.stderr)
 
     def test_machine_readable_evidence_is_hashed_and_uploaded(self) -> None:
         self.assertIn("build/quality_gate_report.json", self.source)
@@ -503,6 +571,28 @@ class QualityWorkflowContractTests(unittest.TestCase):
         # Branch protection binds to the job id: renaming it detaches the
         # required gate without any visible failure.
         self.assertIn("\n  static-quality:\n", self.source)
+
+    def test_full_profile_shards_hydrate_manifest_evidence_before_import(self) -> None:
+        start = self.source.index("\n  dev-runtime-health-godot:\n")
+        end = self.source.index("\n  dev-runtime-health:\n", start)
+        shards = self.source[start:end]
+        materialize = shards.index("- name: Materialize manifest-declared LFS evidence")
+        next_step = shards.index("- name:", materialize + 1)
+        step = shards[materialize:next_step]
+
+        # Share the already-validated candidate script without its event guard.
+        # Both schedule and workflow_dispatch must hydrate every shard.
+        self.assertIn("run: &materialize-manifest-lfs-evidence |", self.candidate_job)
+        self.assertIn("run: *materialize-manifest-lfs-evidence", step)
+        self.assertNotIn("if:", step)
+        self.assertNotIn("continue-on-error:", step)
+        self.assertLess(shards.index("actions/setup-python@v6"), materialize)
+        self.assertLess(shards.index("pip install --requirement requirements-ci.txt"), materialize)
+        self.assertLess(materialize, shards.index("Restore Godot import cache"))
+        self.assertLess(materialize, shards.index("Repository, Python and Godot gates (full profile shard)"))
+        self.assertNotIn("lfs: true", shards)
+        self.assertNotIn("git lfs pull", shards)
+        self.assertNotIn("git lfs fetch", shards)
 
     def test_visual_negative_probe_captures_its_expected_failure(self) -> None:
         start = self.source.index("  visual-regression:\n")
