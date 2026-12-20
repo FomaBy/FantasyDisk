@@ -43,10 +43,10 @@ static func _roundtrip_equal(expected: Variant, actual: Variant) -> bool:
 	if typeof(expected) != typeof(actual):
 		return false
 	if typeof(expected) == TYPE_FLOAT:
-		if expected == actual:
-			return true
 		if not is_finite(expected) or not is_finite(actual):
 			return false
+		if expected == actual:
+			return true
 		return absf(expected - actual) <= maxf(absf(expected), absf(actual)) * 1.0e-14
 	if typeof(expected) == TYPE_ARRAY:
 		if expected.size() != actual.size():
