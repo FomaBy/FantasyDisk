@@ -16,7 +16,7 @@ static func save(config: ConfigFile, save_path: String, keep_backup := false) ->
 		if verified.get_section_keys(section) != config.get_section_keys(section):
 			return false
 		for key in config.get_section_keys(section):
-			if verified.get_value(section, key) != config.get_value(section, key):
+			if not _roundtrip_equal(config.get_value(section, key), verified.get_value(section, key)):
 				return false
 	# Complete an interrupted old-to-backup move before rotating again.
 	if not FileAccess.file_exists(target) and FileAccess.file_exists(backup):
@@ -36,3 +36,30 @@ static func save(config: ConfigFile, save_path: String, keep_backup := false) ->
 	if had_previous and not keep_backup:
 		DirAccess.remove_absolute(backup)
 	return true
+
+
+# ConfigFile decimal formatting can round the last few binary float bits.
+static func _roundtrip_equal(expected: Variant, actual: Variant) -> bool:
+	if typeof(expected) != typeof(actual):
+		return false
+	if typeof(expected) == TYPE_FLOAT:
+		if expected == actual:
+			return true
+		if not is_finite(expected) or not is_finite(actual):
+			return false
+		return absf(expected - actual) <= maxf(absf(expected), absf(actual)) * 1.0e-14
+	if typeof(expected) == TYPE_ARRAY:
+		if expected.size() != actual.size():
+			return false
+		for i in expected.size():
+			if not _roundtrip_equal(expected[i], actual[i]):
+				return false
+		return true
+	if typeof(expected) == TYPE_DICTIONARY:
+		if expected.size() != actual.size():
+			return false
+		for key in expected:
+			if not actual.has(key) or not _roundtrip_equal(expected[key], actual[key]):
+				return false
+		return true
+	return expected == actual
