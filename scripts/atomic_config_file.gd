@@ -14,6 +14,10 @@ static func save(config: ConfigFile, save_path: String, keep_backup := false) ->
 	var canonical := ConfigFile.new()
 	if canonical.parse(config.encode_to_text()) != OK:
 		return false
+	for section in config.get_sections():
+		for key in config.get_section_keys(section):
+			if not _structure_preserved(config.get_value(section, key), canonical.get_value(section, key)):
+				return false
 	if config.save(temporary) != OK:
 		return false
 	var verified := ConfigFile.new()
@@ -96,4 +100,28 @@ static func _finite(value: Variant) -> bool:
 		TYPE_DICTIONARY:
 			for key in value:
 				if not _finite(key) or not _finite(value[key]): return false
+	return true
+
+
+# Normalize each key independently so collapsed or reassigned entries cannot pass.
+static func _structure_preserved(original: Variant, decoded: Variant) -> bool:
+	if typeof(original) != typeof(decoded): return false
+	if typeof(original) == TYPE_ARRAY:
+		if original.size() != decoded.size(): return false
+		for i in original.size():
+			if not _structure_preserved(original[i], decoded[i]): return false
+	elif typeof(original) == TYPE_DICTIONARY:
+		if original.size() != decoded.size(): return false
+		var seen := {}
+		for key in original:
+			var source := ConfigFile.new()
+			source.set_value("key", "entry", {key: true})
+			var normalized := ConfigFile.new()
+			if normalized.parse(source.encode_to_text()) != OK: return false
+			var mapping: Variant = normalized.get_value("key", "entry")
+			if typeof(mapping) != TYPE_DICTIONARY or mapping.size() != 1: return false
+			var mapped: Variant = mapping.keys()[0]
+			if typeof(mapped) != typeof(key) or seen.has(mapped) or not decoded.has(mapped): return false
+			seen[mapped] = true
+			if not _structure_preserved(original[key], decoded[mapped]): return false
 	return true
