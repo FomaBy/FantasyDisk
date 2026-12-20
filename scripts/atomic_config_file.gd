@@ -7,16 +7,23 @@ static func save(config: ConfigFile, save_path: String, keep_backup := false) ->
 	var target := ProjectSettings.globalize_path(save_path)
 	var temporary := target + ".tmp"
 	var backup := target + ".bak"
+	for section in config.get_sections():
+		for key in config.get_section_keys(section):
+			if not _finite(config.get_value(section, key)):
+				return false
+	var canonical := ConfigFile.new()
+	if canonical.parse(config.encode_to_text()) != OK:
+		return false
 	if config.save(temporary) != OK:
 		return false
 	var verified := ConfigFile.new()
-	if verified.load(temporary) != OK or verified.get_sections() != config.get_sections():
+	if verified.load(temporary) != OK or verified.get_sections() != canonical.get_sections():
 		return false
-	for section in config.get_sections():
-		if verified.get_section_keys(section) != config.get_section_keys(section):
+	for section in canonical.get_sections():
+		if verified.get_section_keys(section) != canonical.get_section_keys(section):
 			return false
-		for key in config.get_section_keys(section):
-			if not _roundtrip_equal(config.get_value(section, key), verified.get_value(section, key)):
+		for key in canonical.get_section_keys(section):
+			if not _roundtrip_equal(canonical.get_value(section, key), verified.get_value(section, key)):
 				return false
 	# Complete an interrupted old-to-backup move before rotating again.
 	if not FileAccess.file_exists(target) and FileAccess.file_exists(backup):
@@ -38,28 +45,39 @@ static func save(config: ConfigFile, save_path: String, keep_backup := false) ->
 	return true
 
 
-# ConfigFile decimal formatting can round the last few binary float bits.
+# Compare decoded canonical data with decoded disk data, including types.
 static func _roundtrip_equal(expected: Variant, actual: Variant) -> bool:
 	if typeof(expected) != typeof(actual):
 		return false
-	if typeof(expected) == TYPE_FLOAT:
-		if not is_finite(expected) or not is_finite(actual):
-			return false
-		if expected == actual:
-			return true
-		return absf(expected - actual) <= maxf(absf(expected), absf(actual)) * 1.0e-14
+	if not _finite(expected) or not _finite(actual):
+		return false
 	if typeof(expected) == TYPE_ARRAY:
-		if expected.size() != actual.size():
-			return false
+		if expected.size() != actual.size(): return false
 		for i in expected.size():
-			if not _roundtrip_equal(expected[i], actual[i]):
-				return false
+			if not _roundtrip_equal(expected[i], actual[i]): return false
 		return true
 	if typeof(expected) == TYPE_DICTIONARY:
-		if expected.size() != actual.size():
-			return false
+		if expected.size() != actual.size(): return false
 		for key in expected:
-			if not actual.has(key) or not _roundtrip_equal(expected[key], actual[key]):
-				return false
+			if not actual.has(key) or not _roundtrip_equal(expected[key], actual[key]): return false
 		return true
 	return expected == actual
+
+
+static func _finite(value: Variant) -> bool:
+	match typeof(value):
+		TYPE_FLOAT:
+			return is_finite(value)
+		TYPE_VECTOR2:
+			return is_finite(value.x) and is_finite(value.y)
+		TYPE_VECTOR3:
+			return is_finite(value.x) and is_finite(value.y) and is_finite(value.z)
+		TYPE_VECTOR4:
+			return is_finite(value.x) and is_finite(value.y) and is_finite(value.z) and is_finite(value.w)
+		TYPE_ARRAY, TYPE_PACKED_FLOAT32_ARRAY, TYPE_PACKED_FLOAT64_ARRAY, TYPE_PACKED_VECTOR2_ARRAY, TYPE_PACKED_VECTOR3_ARRAY, TYPE_PACKED_VECTOR4_ARRAY:
+			for item in value:
+				if not _finite(item): return false
+		TYPE_DICTIONARY:
+			for key in value:
+				if not _finite(key) or not _finite(value[key]): return false
+	return true
