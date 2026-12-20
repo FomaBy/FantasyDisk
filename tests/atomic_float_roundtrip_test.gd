@@ -33,6 +33,13 @@ func _initialize() -> void:
 		check(nested_saved, "finite nested value rejected")
 	check(not AUTOSAVE.save_run({"sample": Vector2(INF, 1.0)}, path), "nonfinite Vector2 accepted")
 	check(not AUTOSAVE.save_run({"sample": PackedFloat64Array([INF])}, path), "nonfinite packed float accepted")
+	var good_saved := AUTOSAVE.save_run({"sample": Color(0.1, 0.2, 0.3)}, path)
+	check(good_saved, "finite compound rejected")
+	var before := FileAccess.get_file_as_bytes(path)
+	for bad in [Color(INF, 0, 0), Rect2(Vector2(INF, 0), Vector2.ONE), PackedColorArray([Color(NAN, 0, 0)]), Transform2D(0.0, Vector2(INF, 0))]:
+		var invalid_saved := AUTOSAVE.save_run({"sample": {"nested": [bad]}}, path)
+		check(not invalid_saved, "nonfinite compound accepted")
+		check(FileAccess.get_file_as_bytes(path) == before, "rejected save changed primary")
 	var cleaned := AUTOSAVE.clear_run(path)
 	check(cleaned, "cleanup failed")
 	for error in errors:

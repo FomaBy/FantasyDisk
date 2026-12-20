@@ -68,13 +68,29 @@ static func _finite(value: Variant) -> bool:
 	match typeof(value):
 		TYPE_FLOAT:
 			return is_finite(value)
+		TYPE_COLOR:
+			return is_finite(value.r) and is_finite(value.g) and is_finite(value.b) and is_finite(value.a)
+		TYPE_RECT2, TYPE_AABB:
+			return _finite(value.position) and _finite(value.size)
+		TYPE_TRANSFORM2D:
+			return _finite(value.x) and _finite(value.y) and _finite(value.origin)
+		TYPE_BASIS:
+			return _finite(value.x) and _finite(value.y) and _finite(value.z)
+		TYPE_TRANSFORM3D:
+			return _finite(value.basis) and _finite(value.origin)
+		TYPE_PROJECTION:
+			return _finite(value.x) and _finite(value.y) and _finite(value.z) and _finite(value.w)
+		TYPE_QUATERNION:
+			return is_finite(value.x) and is_finite(value.y) and is_finite(value.z) and is_finite(value.w)
+		TYPE_PLANE:
+			return _finite(value.normal) and is_finite(value.d)
 		TYPE_VECTOR2:
 			return is_finite(value.x) and is_finite(value.y)
 		TYPE_VECTOR3:
 			return is_finite(value.x) and is_finite(value.y) and is_finite(value.z)
 		TYPE_VECTOR4:
 			return is_finite(value.x) and is_finite(value.y) and is_finite(value.z) and is_finite(value.w)
-		TYPE_ARRAY, TYPE_PACKED_FLOAT32_ARRAY, TYPE_PACKED_FLOAT64_ARRAY, TYPE_PACKED_VECTOR2_ARRAY, TYPE_PACKED_VECTOR3_ARRAY, TYPE_PACKED_VECTOR4_ARRAY:
+		TYPE_ARRAY, TYPE_PACKED_FLOAT32_ARRAY, TYPE_PACKED_FLOAT64_ARRAY, TYPE_PACKED_VECTOR2_ARRAY, TYPE_PACKED_VECTOR3_ARRAY, TYPE_PACKED_VECTOR4_ARRAY, TYPE_PACKED_COLOR_ARRAY:
 			for item in value:
 				if not _finite(item): return false
 		TYPE_DICTIONARY:
