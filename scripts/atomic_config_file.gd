@@ -68,26 +68,27 @@ static func _roundtrip_equal(expected: Variant, actual: Variant) -> bool:
 	return expected == actual
 
 
-static func _finite(value: Variant) -> bool:
+static func _finite(value: Variant, depth := 0) -> bool:
+	if depth > 64: return false
 	match typeof(value):
 		TYPE_FLOAT:
 			return is_finite(value)
 		TYPE_COLOR:
 			return is_finite(value.r) and is_finite(value.g) and is_finite(value.b) and is_finite(value.a)
 		TYPE_RECT2, TYPE_AABB:
-			return _finite(value.position) and _finite(value.size)
+			return _finite(value.position, depth + 1) and _finite(value.size, depth + 1)
 		TYPE_TRANSFORM2D:
-			return _finite(value.x) and _finite(value.y) and _finite(value.origin)
+			return _finite(value.x, depth + 1) and _finite(value.y, depth + 1) and _finite(value.origin, depth + 1)
 		TYPE_BASIS:
-			return _finite(value.x) and _finite(value.y) and _finite(value.z)
+			return _finite(value.x, depth + 1) and _finite(value.y, depth + 1) and _finite(value.z, depth + 1)
 		TYPE_TRANSFORM3D:
-			return _finite(value.basis) and _finite(value.origin)
+			return _finite(value.basis, depth + 1) and _finite(value.origin, depth + 1)
 		TYPE_PROJECTION:
-			return _finite(value.x) and _finite(value.y) and _finite(value.z) and _finite(value.w)
+			return _finite(value.x, depth + 1) and _finite(value.y, depth + 1) and _finite(value.z, depth + 1) and _finite(value.w, depth + 1)
 		TYPE_QUATERNION:
 			return is_finite(value.x) and is_finite(value.y) and is_finite(value.z) and is_finite(value.w)
 		TYPE_PLANE:
-			return _finite(value.normal) and is_finite(value.d)
+			return _finite(value.normal, depth + 1) and is_finite(value.d)
 		TYPE_VECTOR2:
 			return is_finite(value.x) and is_finite(value.y)
 		TYPE_VECTOR3:
@@ -96,20 +97,21 @@ static func _finite(value: Variant) -> bool:
 			return is_finite(value.x) and is_finite(value.y) and is_finite(value.z) and is_finite(value.w)
 		TYPE_ARRAY, TYPE_PACKED_FLOAT32_ARRAY, TYPE_PACKED_FLOAT64_ARRAY, TYPE_PACKED_VECTOR2_ARRAY, TYPE_PACKED_VECTOR3_ARRAY, TYPE_PACKED_VECTOR4_ARRAY, TYPE_PACKED_COLOR_ARRAY:
 			for item in value:
-				if not _finite(item): return false
+				if not _finite(item, depth + 1): return false
 		TYPE_DICTIONARY:
 			for key in value:
-				if not _finite(key) or not _finite(value[key]): return false
+				if not _finite(key, depth + 1) or not _finite(value[key], depth + 1): return false
 	return true
 
 
 # Normalize each key independently so collapsed or reassigned entries cannot pass.
-static func _structure_preserved(original: Variant, decoded: Variant) -> bool:
+static func _structure_preserved(original: Variant, decoded: Variant, depth := 0) -> bool:
+	if depth > 64: return false
 	if typeof(original) != typeof(decoded): return false
 	if typeof(original) == TYPE_ARRAY:
 		if original.size() != decoded.size(): return false
 		for i in original.size():
-			if not _structure_preserved(original[i], decoded[i]): return false
+			if not _structure_preserved(original[i], decoded[i], depth + 1): return false
 	elif typeof(original) == TYPE_DICTIONARY:
 		if original.size() != decoded.size(): return false
 		var seen := {}
@@ -122,6 +124,7 @@ static func _structure_preserved(original: Variant, decoded: Variant) -> bool:
 			if typeof(mapping) != TYPE_DICTIONARY or mapping.size() != 1: return false
 			var mapped: Variant = mapping.keys()[0]
 			if typeof(mapped) != typeof(key) or seen.has(mapped) or not decoded.has(mapped): return false
+			if not _structure_preserved(key, mapped, depth + 1): return false
 			seen[mapped] = true
-			if not _structure_preserved(original[key], decoded[mapped]): return false
+			if not _structure_preserved(original[key], decoded[mapped], depth + 1): return false
 	return true

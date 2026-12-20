@@ -53,6 +53,22 @@ func _initialize() -> void:
 	check(not collision_saved, "colliding dictionary accepted")
 	check(FileAccess.get_file_as_bytes(path) == old_primary, "collision changed primary")
 	check(FileAccess.get_file_as_bytes(path + ".bak") == old_backup, "collision changed backup")
+	var inner := {60.215091705322266: "first", 60.21509: "second"}
+	var outer := {}
+	outer[inner] = "payload"
+	var key_saved := AUTOSAVE.save_run({"sample": outer}, path)
+	check(not key_saved, "collision within dictionary key accepted")
+	check(FileAccess.get_file_as_bytes(path) == old_primary, "nested key changed primary")
+	check(FileAccess.get_file_as_bytes(path + ".bak") == old_backup, "nested key changed backup")
+	var array_key := {}
+	array_key[[inner]] = "payload"
+	check(not AUTOSAVE.save_run({"sample": array_key}, path), "collision within array key accepted")
+	var alternating := {}
+	alternating[{"branch": [{"child": inner}]}] = "payload"
+	check(not AUTOSAVE.save_run({"sample": alternating}, path), "alternating key/value collision accepted")
+	var positive := {}
+	positive[{"branch": [{"child": {1.0: "first", 2.0: "second"}}]}] = "payload"
+	check(AUTOSAVE.save_run({"sample": positive}, path), "noncolliding nested key rejected")
 	var cleaned := AUTOSAVE.clear_run(path)
 	check(cleaned, "cleanup failed")
 	for error in errors:
